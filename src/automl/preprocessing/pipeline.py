@@ -74,6 +74,12 @@ def split_dataset(data_frame: pd.DataFrame, settings: Settings) -> DatasetSplit:
     """Split validated data into train, validation, and test sets."""
 
     X, y = split_features_target(data_frame, settings.target_column)
+    X = _select_features(X, settings)
+    if y.isna().any():
+        raise DataValidationError("Configured target column contains missing values")
+    if settings.training.task_type == "regression" and not is_numeric_dtype(y):
+        raise DataValidationError("Regression target column must contain numeric values")
+
     test_size = settings.test_size
     validation_size = settings.validation_size
 
@@ -85,7 +91,7 @@ def split_dataset(data_frame: pd.DataFrame, settings: Settings) -> DatasetSplit:
         y,
         test_size=test_size,
         random_state=settings.random_seed,
-        stratify=_stratify_if_supported(y, test_size),
+        stratify=_stratify_if_supported(y, test_size, settings.training.task_type),
     )
 
     relative_validation_size = validation_size / (1.0 - test_size)
@@ -94,7 +100,9 @@ def split_dataset(data_frame: pd.DataFrame, settings: Settings) -> DatasetSplit:
         y_train_validation,
         test_size=relative_validation_size,
         random_state=settings.random_seed,
-        stratify=_stratify_if_supported(y_train_validation, relative_validation_size),
+        stratify=_stratify_if_supported(
+            y_train_validation, relative_validation_size, settings.training.task_type
+        ),
     )
 
     logger.info(
@@ -194,13 +202,40 @@ def infer_feature_columns(X: pd.DataFrame) -> tuple[list[str], list[str]]:
     return numerical_columns, categorical_columns
 
 
+def _select_features(X: pd.DataFrame, settings: Settings) -> pd.DataFrame:
+    include_features = settings.data.include_features
+    exclude_features = settings.data.exclude_features
+
+    configured_names = dict.fromkeys(
+        (include_features or []) + exclude_features
+    )
+    missing_features = [
+        name for name in configured_names if name not in X.columns
+    ]
+
+    if missing_features:
+        raise DataValidationError(
+            "Configured feature columns are missing: " + ", ".join(missing_features)
+        )
+
+    eligible_features = set(X.columns) if include_features is None else set(include_features)
+    eligible_features.difference_update(exclude_features)
+    selected_columns = [column for column in X.columns if column in eligible_features]
+
+    if not selected_columns:
+        raise DataValidationError("Feature selection leaves no features to preprocess")
+
+    return X.loc[:, selected_columns].copy()
+
+
 def _stratify_if_supported(
     y: pd.Series,
     test_size: float,
+    task_type: str,
 ) -> pd.Series | None:
     """Return target labels when stratified splitting is feasible."""
 
-    if not _looks_like_classification_target(y):
+    if task_type != "classification":
         return None
 
     class_counts = y.value_counts(dropna=False)
@@ -219,27 +254,6 @@ def _stratify_if_supported(
         return None
 
     return y
-
-
-def _looks_like_classification_target(y: pd.Series) -> bool:
-    """Determine whether a target is suitable for classification."""
-
-    if pd.api.types.is_object_dtype(y):
-        return True
-
-    if pd.api.types.is_string_dtype(y):
-        return True
-
-    if isinstance(y.dtype, pd.CategoricalDtype):
-        return True
-
-    if pd.api.types.is_bool_dtype(y):
-        return True
-
-    if pd.api.types.is_integer_dtype(y):
-        return y.nunique(dropna=False) <= min(20, max(2, len(y) // 5))
-
-    return False
 
 def _get_feature_names(preprocessor: ColumnTransformer) -> list[str]:
     try:
