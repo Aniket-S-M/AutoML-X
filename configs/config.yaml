@@ -8,11 +8,14 @@ data:
   raw_path: data/raw
   processed_path: data/processed
   target_column: target
+  include_features: null
+  exclude_features: []
   test_size: 0.2
   validation_size: 0.2
 
 training:
   random_seed:
+  task_type: classification
   metric: accuracy
 
 optimization:

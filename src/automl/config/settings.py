@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 EnvironmentName = Literal["local", "development", "staging", "production", "test"]
@@ -24,6 +24,9 @@ class ProjectConfig(BaseModel):
 class DataConfig(BaseModel):
     """Filesystem locations and target definition for tabular datasets."""
 
+    include_features: list[str] | None = None
+    exclude_features: list[str] = Field(default_factory=list)
+
     input_path: Path = Path("data/raw/dataset.csv")
     raw_path: Path = Path("data/raw")
     processed_path: Path = Path("data/processed")
@@ -31,12 +34,53 @@ class DataConfig(BaseModel):
     test_size: float = Field(default=0.2, gt=0.0, lt=1.0)
     validation_size: float = Field(default=0.2, gt=0.0, lt=1.0)
 
+    @field_validator("include_features", "exclude_features")
+    @classmethod
+    def validate_feature_names(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return value
+        if any(not name.strip() or name != name.strip() for name in value):
+            raise ValueError("feature names cannot be blank or have surrounding whitespace")
+        if len(value) != len(set(value)):
+            raise ValueError("feature names must be unique")
+        return value
+
+    @field_validator("target_column")
+    @classmethod
+    def validate_target_column(cls, value: str) -> str:
+        if not value.strip() or value != value.strip():
+            raise ValueError("target column cannot be blank or have surrounding whitespace")
+        return value
+
+    @model_validator(mode="after")
+    def target_not_selected_as_feature(self) -> DataConfig:
+        for name in (self.include_features or []) + self.exclude_features:
+            if name == self.target_column:
+                raise ValueError("target column cannot appear in feature selection")
+        return self
+
 
 class TrainingConfig(BaseModel):
     """Training defaults shared by future model builders."""
 
-    random_seed: int | None = None
+    random_seed: int | None = Field(default=None, ge=0)
+    task_type: Literal["classification", "regression"] = "classification"
     metric: str = "accuracy"
+
+    @field_validator("metric", mode="before")
+    @classmethod
+    def normalize_metric(cls, value: Any) -> Any:
+        return value.strip().lower() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def metric_matches_task(self) -> TrainingConfig:
+        valid_metrics = {
+            "classification": {"accuracy", "precision", "recall", "f1"},
+            "regression": {"mae", "rmse", "r2"},
+        }
+        if self.metric not in valid_metrics[self.task_type]:
+            raise ValueError(f"metric {self.metric!r} is not valid for {self.task_type}")
+        return self
 
 
 class OptimizationConfig(BaseModel):
@@ -88,7 +132,7 @@ class Settings(BaseModel):
 
     @property
     def random_seed(self) -> int:
-        return self.training.random_seed or self.project.random_seed
+        return self.training.random_seed if self.training.random_seed is not None else self.project.random_seed
 
     @property
     def target_column(self) -> str:
