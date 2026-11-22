@@ -45,16 +45,18 @@ def validate_dataset(
     data_frame: pd.DataFrame,
     target_column: str,
     source_path: str | Path = "",
+    task_type: str = "classification",
 ) -> DataValidationResult:
     """Validate a loaded dataset and return metadata without changing the data."""
 
     _validate_shape(data_frame)
     _validate_target(data_frame, target_column)
+    _validate_task_target(data_frame[target_column], task_type)
     _validate_empty_columns(data_frame, target_column)
     _validate_infinite_values(data_frame)
 
     metadata = build_metadata(data_frame, target_column, source_path)
-    warnings = _build_warnings(data_frame, target_column, metadata)
+    warnings = _build_warnings(data_frame, target_column, metadata, task_type)
 
     for warning in warnings:
         logger.warning(warning)
@@ -115,6 +117,24 @@ def _validate_target(data_frame: pd.DataFrame, target_column: str) -> None:
         raise DataValidationError(
             f"Configured target column is completely missing: {target_column}"
         )
+    if data_frame[target_column].isna().any():
+        raise DataValidationError(
+            f"Configured target column contains missing values: {target_column}"
+        )
+
+
+def _validate_task_target(target: pd.Series, task_type: str) -> None:
+    if task_type == "regression":
+        if not is_numeric_dtype(target):
+            raise DataValidationError("Regression target must contain numeric values")
+        if not np.isfinite(target.to_numpy(dtype=float)).all():
+            raise DataValidationError("Regression target must contain only finite values")
+    elif task_type == "classification":
+        if target.nunique(dropna=True) < 2:
+            raise DataValidationError("Classification target must contain at least 2 valid classes")
+        values = target.to_numpy()
+        if np.issubdtype(values.dtype, np.number) and not np.isfinite(values).all():
+            raise DataValidationError("Classification target must contain only finite values")
 
 
 def _validate_empty_columns(data_frame: pd.DataFrame, target_column: str) -> None:
@@ -150,6 +170,7 @@ def _build_warnings(
     data_frame: pd.DataFrame,
     target_column: str,
     metadata: DataMetadata,
+    task_type: str,
 ) -> list[str]:
     warnings: list[str] = []
 
@@ -164,12 +185,15 @@ def _build_warnings(
     if feature_missing_counts:
         warnings.append(f"Feature columns contain missing values: {feature_missing_counts}")
 
-    target_distribution = data_frame[target_column].value_counts(dropna=True, normalize=True)
-    if len(target_distribution) > 1 and target_distribution.iloc[0] >= 0.9:
-        warnings.append(
-            "Target distribution is highly imbalanced: "
-            f"{target_distribution.index[0]}={target_distribution.iloc[0]:.2%}"
+    if task_type == "classification":
+        target_distribution = data_frame[target_column].value_counts(
+            dropna=True, normalize=True
         )
+        if len(target_distribution) > 1 and target_distribution.iloc[0] >= 0.9:
+            warnings.append(
+                "Target distribution is highly imbalanced: "
+                f"{target_distribution.index[0]}={target_distribution.iloc[0]:.2%}"
+            )
 
     return warnings
 

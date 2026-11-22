@@ -22,10 +22,13 @@ dependencies = [
 dev = [
     "pytest>=7.4",
 ]
+ui = [
+    "streamlit>=1.35",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]

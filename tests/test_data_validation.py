@@ -32,6 +32,30 @@ def test_valid_dataset_validation_returns_metadata():
     assert len(result.metadata.fingerprint) == 64
 
 
+def test_imbalanced_target_warning_is_task_aware():
+    data_frame = pd.DataFrame(
+        {
+            "feature": range(100),
+            "target": ["common"] * 95 + ["rare"] * 5,
+        }
+    )
+
+    classification = validate_dataset(
+        data_frame, target_column="target", task_type="classification"
+    )
+    regression_frame = pd.DataFrame(
+        {"feature": range(100), "target": list(range(95)) + [1000, 1100, 1200, 1300, 1400]}
+    )
+    regression = validate_dataset(
+        regression_frame, target_column="target", task_type="regression"
+    )
+    default = validate_dataset(data_frame, target_column="target")
+
+    assert any("highly imbalanced" in warning for warning in classification.warnings)
+    assert not any("highly imbalanced" in warning for warning in regression.warnings)
+    assert any("highly imbalanced" in warning for warning in default.warnings)
+
+
 def test_missing_target_column_raises_validation_error():
     data_frame = pd.DataFrame({"feature": [1, 2, 3]})
 
@@ -44,6 +68,26 @@ def test_target_column_entirely_missing_raises_validation_error():
 
     with pytest.raises(DataValidationError, match="target column is completely missing"):
         validate_dataset(data_frame, target_column="target")
+
+
+def test_partially_missing_target_is_rejected_early():
+    data_frame = pd.DataFrame({"feature": [1, 2, 3], "target": ["a", None, "b"]})
+    with pytest.raises(DataValidationError, match="target column contains missing values"):
+        validate_dataset(data_frame, "target")
+
+
+def test_classification_target_requires_two_classes():
+    data_frame = pd.DataFrame({"feature": [1, 2, 3], "target": ["a", "a", "a"]})
+    with pytest.raises(DataValidationError, match="at least 2 valid classes"):
+        validate_dataset(data_frame, "target", task_type="classification")
+
+
+@pytest.mark.parametrize("target", [[1, "bad", 3], [1.0, float("inf"), 3.0]])
+def test_regression_target_requires_numeric_finite_values(target):
+    data_frame = pd.DataFrame({"feature": [1, 2, 3], "target": target})
+    message = "Regression target must contain numeric values" if target[1] == "bad" else "Regression target must contain only finite values"
+    with pytest.raises(DataValidationError, match=message):
+        validate_dataset(data_frame, "target", task_type="regression")
 
 
 def test_duplicate_rows_are_reported_as_warning():

@@ -1,5 +1,11 @@
 # AutoML Foundation Contracts
 
+## Local app
+
+Install the package and Streamlit UI extra with `pip install -e ".[ui]"`, then
+launch the frontend with `streamlit run app/streamlit_app.py` from the project
+root. Run the package test suite with `pytest`.
+
 This document records the intended architecture contracts for later milestones.
 It does not describe completed ML, API, Airflow, monitoring, Docker, or CI/CD
 implementations.
@@ -70,37 +76,45 @@ run with or without hyperparameter search.
 
 ## Model Artifact Contract
 
-A future model artifact should contain:
+The local registry persists a model bundle with:
 
 - model
 - preprocessing pipeline
 - feature/schema information
 - metrics
-- parameters
-- configuration snapshot
-- model version
-- timestamp
-- metadata
+- model version and name
+- dataset fingerprint and target/task/metric information
+- validation and test metrics
+- creation timestamp
 
-Artifacts should be self-describing enough for API serving and offline
-evaluation to load them without re-running training.
+The bundle and fitted preprocessor are stored with joblib under
+`settings.model.artifact_path`; a JSON sidecar stores its metadata. Do not load
+joblib files from untrusted sources.
 
 ## Registry Contract
 
-Registry versions should be append-only and human-readable, for example:
+Registry versions are append-only identifiers such as `v1`, `v2`, and `v3`.
+The registry index is stored at `settings.registry.path/registry.json` and
+tracks history and the active version. A typical flow is:
 
-- `model_v001`
-- `model_v002`
-- `model_v003`
+```python
+from automl.registry import ModelRegistry
+
+registry = ModelRegistry(settings)
+registry.save(pipeline_result)  # Creates the next version and activates it.
+bundle = registry.load()        # Loads the active version.
+predictions = bundle.predict(new_features)
+```
 
 New versions must not overwrite prior versions. Promotion rules can be added in
 a later milestone.
 
 ## Prediction Contract
 
-FastAPI will eventually consume the registered artifact through a prediction
-service. Request validation and HTTP concerns should stay in the API layer;
-model loading and prediction behavior should live in reusable package code.
+Prediction transforms new DataFrames with the saved preprocessor and invokes
+the saved estimator. If the target column is present in the input it is dropped;
+required feature columns are checked before transformation. HTTP serving remains
+outside this implementation.
 
 ## Airflow Contract
 

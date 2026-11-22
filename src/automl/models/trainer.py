@@ -19,7 +19,7 @@ from automl.evaluation.metrics import (
     evaluate_regressor,
     select_best_model,
 )
-from automl.exceptions import DataValidationError, TrainingError
+from automl.exceptions import AllCandidatesFailedError, DataValidationError, TrainingError
 from automl.logging_config import get_logger
 from automl.preprocessing import PreprocessingResult
 
@@ -197,15 +197,7 @@ def train_models(
     }
 
     if not validation_results:
-        details = "; ".join(
-            f"{name}: {error}"
-            for name, error in failed_models.items()
-        )
-
-        raise TrainingError(
-            "All candidate models failed during training/evaluation"
-            + (f": {details}" if details else "")
-        )
+        raise AllCandidatesFailedError(failed_models)
 
     best_model_name = select_best_model(
         validation_results=validation_results,

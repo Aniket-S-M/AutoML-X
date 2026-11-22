@@ -100,9 +100,9 @@ class ModelConfig(BaseModel):
 
 
 class MonitoringConfig(BaseModel):
-    """Monitoring thresholds for future drift/performance checks."""
+    """Monitoring thresholds for drift/performance checks."""
 
-    threshold: float = Field(default=0.1, ge=0.0)
+    threshold: float = Field(default=0.1, gt=0.0)
 
 
 class RegistryConfig(BaseModel):
